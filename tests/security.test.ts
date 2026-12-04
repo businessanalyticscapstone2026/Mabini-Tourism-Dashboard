@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { escapeCsvCell, buildCsvContent } from "../src/lib/export-utils.ts";
 
 const rootDir = process.cwd();
 
@@ -94,4 +95,28 @@ test("Atomicity: resetStaffPassword arms must_change_password before touching cr
     flagIdx !== -1 && updateIdx !== -1 && flagIdx < updateIdx,
     "must_change_password flag update must be armed before password is changed"
   );
+});
+
+test("Security: escapeCsvCell neutralizes spreadsheet formula injection (CWE-1236)", () => {
+  // All OWASP formula-triggering prefixes must be neutralized with a leading single quote
+  assert.equal(escapeCsvCell("=1+1"), "\"'=1+1\"");
+  assert.equal(escapeCsvCell("=HYPERLINK(\"https://evil.test\",\"Click\")"), "\"'=HYPERLINK(\"\"https://evil.test\"\",\"\"Click\"\")\"");
+  assert.equal(escapeCsvCell("+639171234567"), "\"'+639171234567\"");
+  assert.equal(escapeCsvCell("-2+3"), "\"'-2+3\"");
+  assert.equal(escapeCsvCell("@SUM(1+1)"), "\"'@SUM(1+1)\"");
+  assert.equal(escapeCsvCell("\t=1+1"), "\"'\t=1+1\"");
+  assert.equal(escapeCsvCell("\r=1+1"), "\"'\r=1+1\"");
+  assert.equal(escapeCsvCell("  =1+1"), "\"'  =1+1\"");
+
+  // Normal strings, quotes, nulls, and finite numbers remain intact
+  assert.equal(escapeCsvCell("Juan Dela Cruz"), "\"Juan Dela Cruz\"");
+  assert.equal(escapeCsvCell("Mabini, \"Anilao\""), "\"Mabini, \"\"Anilao\"\"\"");
+  assert.equal(escapeCsvCell(null), "\"\"");
+  assert.equal(escapeCsvCell(undefined), "\"\"");
+  assert.equal(escapeCsvCell(5247), "\"5247\"");
+  assert.equal(escapeCsvCell(-10), "\"-10\"");
+
+  // Full CSV output starts with UTF-8 BOM and neutralizes both headers and rows
+  const csv = buildCsvContent(["Name", "Remark"], [["=1+1", "Normal"]]);
+  assert.equal(csv, "\uFEFF\"Name\",\"Remark\"\r\n\"'=1+1\",\"Normal\"");
 });
